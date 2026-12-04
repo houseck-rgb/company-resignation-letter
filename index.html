@@ -116,8 +116,8 @@ async function cloudPut(doc){
 }
 async function retryPending(){
   const S = store(); let ch = false;
-  for(const d of Object.values(S.docs || {})){ if(d.sig && !d.uploaded){ try{ await cloudPut(d); d.uploaded = true; ch = true; }catch(e){} } }
-  if(ch){ storeSave(S); if(mode==='view' && cur && S.docs[cur.id]){ cur = S.docs[cur.id]; render(); } }
+  for(const d of Object.values(S.docs || {})){ if(d.sig && !d.uploaded){ try{ await cloudPut(d); d.uploaded = true; delete d.upErr; ch = true; }catch(e){ d.upErr = fbMsg(e) + ' · ' + String((e && (e.code||e.message)) || e).slice(0,120) + ' · ' + location.protocol; ch = true; } } }
+  if(ch){ storeSave(S); if(mode==='view' && cur && S.docs[cur.id] && S.docs[cur.id].uploaded && !cur.uploaded){ cur = S.docs[cur.id]; render(); } if(isAdmin) renderList(); }
 }
 function watchCloud(){
   if(!fdb || unsub) return;
@@ -130,7 +130,7 @@ function renderList(){
   Object.values(S.docs || {}).forEach(d=>{ if(d.sig && !all[d.id]) all[d.id] = Object.assign({}, d, {_local:true}); });
   const L = Object.values(all).filter(d=>d.sig).sort((a,b)=>(b.signedAt||0)-(a.signedAt||0));
   el.innerHTML = `<div class="card list"><h2>✅ 서명 완료된 사직서 <small style="font-weight:500;color:${cloudErr||!fdb?'#b23b3b':'#2f7a56'}">${!fdb ? '⚠ 인터넷 연결을 확인하세요' : cloudErr ? '⚠ ' + esc(cloudErr) : '☁️ 직원이 서명하면 바로 여기에 나타나요'}</small></h2>${cloudErr ? `<p class="hint" style="word-break:break-all">상세: ${esc(cloudRaw)} · 주소: ${esc(location.protocol + '//' + location.host)}<br>8초마다 자동으로 다시 연결합니다.</p><button type="button" id="reconn">🔄 지금 다시 연결</button>` : ''}` +
-    (L.length ? L.map(d=>`<button type="button" data-open="${esc(d.id)}">${esc(d.name)} · ${esc(d.dept)} ${esc(d.rank)}${d._local ? ' <span style="color:#b25b00">📱 이 폰에만 있음</span>' : ''}<small>${kDate(d.signedDate)} 서명 · ${new Date(d.signedAt).toLocaleString('ko-KR')} · 사직희망일 ${kDate(d.last)}</small></button>`).join('') : '<p class="hint">아직 서명된 사직서가 없어요.</p>') + `</div>`;
+    (L.length ? L.map(d=>`<button type="button" data-open="${esc(d.id)}">${esc(d.name)} · ${esc(d.dept)} ${esc(d.rank)}${d._local ? ' <span style="color:#b25b00">📱 아직 서버 전송 안 됨</span>' + (d.upErr ? `<small style="color:#b23b3b">이유: ${esc(d.upErr)}</small>` : '') : ''}<small>${kDate(d.signedDate)} 서명 · ${new Date(d.signedAt).toLocaleString('ko-KR')} · 사직희망일 ${kDate(d.last)}</small></button>`).join('') : '<p class="hint">아직 서명된 사직서가 없어요.</p>') + `</div>`;
   if($('reconn')) $('reconn').onclick=()=>{ if(unsub){ try{ unsub(); }catch(e){} unsub=null; } cloudErr='연결 중…'; renderList(); watchCloud(); };
   el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{ cur = Object.assign({}, all[b.dataset.open]); delete cur._local; mode='view'; render(); });
 }
@@ -292,8 +292,8 @@ async function render(){
       <button type="button" class="wide" id="backEdit">← 관리자 처음 화면</button>
       <button type="button" class="wide" id="delDoc" style="color:#b23b3b;border-color:#f0c4c4">🗑 이 사직서 삭제</button>
     </div><p class="hint">메일 앱(Gmail·네이버 메일 등)을 고르면 A4 사직서 이미지가 첨부된 채로 열립니다.</p>`
-    : cur.uploaded ? `<div class="done" style="text-align:center">☁️ 대표님께 자동으로 제출되었습니다${linked ? '' : '<small>폰을 대표님께 돌려 드려 주세요.</small>'}</div>`
-    : `<div class="notice">⚠ 아직 대표님께 전달되지 않았어요 (인터넷 확인). 연결되면 이 화면을 다시 열 때 자동으로 보내집니다.</div><button type="button" class="big mailBtn" id="shareMail">📤 지금 직접 보내기</button>`}`;
+    : cur.uploaded ? `<div class="done" style="text-align:center">✅ 서명이 저장되고 제출되었습니다${linked ? '' : '<small>폰을 대표님께 돌려 드려 주세요.</small>'}</div>`
+    : `<div class="done" style="text-align:center">✅ 서명이 저장되었습니다<small>제출 중… 이 화면을 잠시 열어 두세요</small></div>`}`;
   if($('shareMail')) $('shareMail').onclick=()=>shareDoc(true);
   if($('shareAny')) $('shareAny').onclick=()=>shareDoc(false);
   if($('saveImg')) $('saveImg').onclick=saveImg;
@@ -363,7 +363,7 @@ $('padSave').onclick=async()=>{
   const S=store(); S.docs=S.docs||{}; S.docs[cur.id]=cur; if(!location.hash){ S.lastSigned=cur.id; delete S.pendingId; }
   if(!storeSave(S)){ /* 저장 실패해도 화면에는 고정해서 바로 공유할 수 있게 */ }
   $('padSave').textContent='대표님께 제출 중…';
-  try{ await cloudPut(cur); cur.uploaded = true; const S2=store(); if(S2.docs && S2.docs[cur.id]){ S2.docs[cur.id].uploaded = true; storeSave(S2); } }catch(e){ cur.uploaded = false; }
+  try{ await cloudPut(cur); cur.uploaded = true; const S2=store(); if(S2.docs && S2.docs[cur.id]){ S2.docs[cur.id].uploaded = true; delete S2.docs[cur.id].upErr; storeSave(S2); } }catch(e){ cur.uploaded = false; const S2=store(); if(S2.docs && S2.docs[cur.id]){ S2.docs[cur.id].upErr = fbMsg(e) + ' · ' + String((e && (e.code||e.message)) || e).slice(0,120) + ' · ' + location.protocol; storeSave(S2); } }
   $('sigSheet').classList.remove('show');   // 저장 누르면 서명창 닫힘
   mode='view'; await render(); saving=false; $('padSave').disabled=false; $('padSave').textContent='저장';
   try{ await saveImg(); toast('서명 고정 · A4 사직서 이미지를 이 폰에 저장했어요 (다운로드·갤러리)'); }catch(e){ toast('서명이 사직서에 고정되었습니다'); }
@@ -398,6 +398,7 @@ $('pwCancel').onclick=()=>$('pwSheet').style.display='none';
 window.addEventListener('hashchange', boot);
 window.addEventListener('online', retryPending);
 setTimeout(retryPending, 1500);
+setInterval(retryPending, 10000);
 boot();
 </script>
 </body>
