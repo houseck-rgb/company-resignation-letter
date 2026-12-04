@@ -105,7 +105,7 @@ const FB_CONFIG = {
   appId: "1:509134206471:web:3fcdf12bc8e6e5aa435ca2"
 };
 const COL = 'resignations';
-let fdb = null, cloudDocs = {}, cloudErr = '', unsub = null;
+let fdb = null, cloudDocs = {}, cloudErr = '', cloudRaw = '', unsub = null;
 try{ if(window.firebase){ firebase.initializeApp(FB_CONFIG); fdb = firebase.firestore(); } }catch(e){ cloudErr = '연결 준비 실패'; }
 const withTimeout = (pr, ms)=>Promise.race([pr, new Promise((_, r)=>setTimeout(()=>r(new Error('timeout')), ms))]);
 function fbMsg(e){ const m = String((e && (e.code || e.message)) || e); return /permission/i.test(m) ? 'Firebase 규칙에 resignations 허용이 필요해요' : /timeout|unavailable|network|offline/i.test(m) ? '인터넷 연결이 불안정해요' : m.slice(0,60); }
@@ -121,16 +121,17 @@ async function retryPending(){
 }
 function watchCloud(){
   if(!fdb || unsub) return;
-  unsub = fdb.collection(COL).onSnapshot(snap=>{ cloudDocs = {}; snap.forEach(x=>cloudDocs[x.id] = x.data()); cloudErr = ''; renderList(); },
-    err=>{ cloudErr = fbMsg(err); renderList(); });
+  unsub = fdb.collection(COL).onSnapshot(snap=>{ cloudDocs = {}; snap.forEach(x=>cloudDocs[x.id] = x.data()); cloudErr = ''; cloudRaw = ''; renderList(); },
+    err=>{ cloudErr = fbMsg(err); cloudRaw = String((err && (err.code + ' · ' + err.message)) || err).slice(0,160); unsub = null; renderList(); setTimeout(()=>{ if(isAdmin && mode==='edit') watchCloud(); }, 8000); });
 }
 function renderList(){
   const el = $('docList'); if(!el) return;
   const S = store(), all = Object.assign({}, cloudDocs);
   Object.values(S.docs || {}).forEach(d=>{ if(d.sig && !all[d.id]) all[d.id] = Object.assign({}, d, {_local:true}); });
   const L = Object.values(all).filter(d=>d.sig).sort((a,b)=>(b.signedAt||0)-(a.signedAt||0));
-  el.innerHTML = `<div class="card list"><h2>✅ 서명 완료된 사직서 <small style="font-weight:500;color:${cloudErr||!fdb?'#b23b3b':'#2f7a56'}">${!fdb ? '⚠ 인터넷 연결을 확인하세요' : cloudErr ? '⚠ ' + esc(cloudErr) : '☁️ 직원이 서명하면 바로 여기에 나타나요'}</small></h2>` +
+  el.innerHTML = `<div class="card list"><h2>✅ 서명 완료된 사직서 <small style="font-weight:500;color:${cloudErr||!fdb?'#b23b3b':'#2f7a56'}">${!fdb ? '⚠ 인터넷 연결을 확인하세요' : cloudErr ? '⚠ ' + esc(cloudErr) : '☁️ 직원이 서명하면 바로 여기에 나타나요'}</small></h2>${cloudErr ? `<p class="hint" style="word-break:break-all">상세: ${esc(cloudRaw)} · 주소: ${esc(location.protocol + '//' + location.host)}<br>8초마다 자동으로 다시 연결합니다.</p><button type="button" id="reconn">🔄 지금 다시 연결</button>` : ''}` +
     (L.length ? L.map(d=>`<button type="button" data-open="${esc(d.id)}">${esc(d.name)} · ${esc(d.dept)} ${esc(d.rank)}${d._local ? ' <span style="color:#b25b00">📱 이 폰에만 있음</span>' : ''}<small>${kDate(d.signedDate)} 서명 · ${new Date(d.signedAt).toLocaleString('ko-KR')} · 사직희망일 ${kDate(d.last)}</small></button>`).join('') : '<p class="hint">아직 서명된 사직서가 없어요.</p>') + `</div>`;
+  if($('reconn')) $('reconn').onclick=()=>{ if(unsub){ try{ unsub(); }catch(e){} unsub=null; } cloudErr='연결 중…'; renderList(); watchCloud(); };
   el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{ cur = Object.assign({}, all[b.dataset.open]); delete cur._local; mode='view'; render(); });
 }
 const $ = id=>document.getElementById(id);
